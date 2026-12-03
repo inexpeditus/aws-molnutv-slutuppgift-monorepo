@@ -1,6 +1,6 @@
 import { Router } from "express";
 import { pool, transaction } from "./db.js";
-import { getOrCreateUser } from "./users.js";
+import { findUser, getOrCreateUser } from "./users.js";
 
 export const threads = Router();
 
@@ -89,4 +89,59 @@ threads.get("/threads/:id", async (req, res) => {
     return res.status(404).json({ error: "thread not found" });
   }
   res.json(rows[0]);
+});
+
+threads.put("/threads/:id", async (req, res) => {
+  if (!/^\d{1,9}$/.test(req.params.id)) {
+    return res.status(400).json({ error: "invalid id" });
+  }
+  const title = clean(req.body?.title, 120);
+  const body = clean(req.body?.body, 5000);
+  if (!title || !body) {
+    return res.status(400).json({ error: "invalid title or body" });
+  }
+  const user = await findUser(req, pool);
+  if (!user) {
+    return res.status(401).json({ error: "missing or wrong code" });
+  }
+  const result = await transaction(async (db) => {
+    // Lock the thread so two edits cannot get the same version
+    const { rows } = await db.query(
+      "SELECT user_id FROM threads WHERE id = $1 FOR UPDATE",
+      [req.params.id],
+    );
+    if (rows.length === 0) {
+      return { status: 404, data: { error: "thread not found" } };
+    }
+    if (rows[0].user_id !== user.id) {
+      return { status: 403, data: { error: "not your thread" } };
+    }
+    const saved = await db.query(
+      `INSERT INTO thread_versions
+           (thread_id, version, title, body)
+         SELECT $1, max(version) + 1, $2, $3
+         FROM thread_versions WHERE thread_id = $1
+         RETURNING version, title, body, created_at`,
+      [req.params.id, title, body],
+    );
+    return { status: 200, data: saved.rows[0] };
+  });
+  res.status(result.status).json(result.data);
+});
+
+// All versions of a thread, newest first
+threads.get("/threads/:id/versions", async (req, res) => {
+  if (!/^\d{1,9}$/.test(req.params.id)) {
+    return res.status(400).json({ error: "invalid id" });
+  }
+  const { rows } = await pool.query(
+    `SELECT version, title, body, created_at
+       FROM thread_versions WHERE thread_id = $1
+       ORDER BY version DESC`,
+    [req.params.id],
+  );
+  if (rows.length === 0) {
+    return res.status(404).json({ error: "thread not found" });
+  }
+  res.json(rows);
 });
