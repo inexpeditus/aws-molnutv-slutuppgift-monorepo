@@ -1,6 +1,6 @@
 import express from "express";
 import { readFileSync } from "node:fs";
-import { initDb } from "./db.js";
+import { initDb, pool } from "./db.js";
 import { places } from "./places.js";
 import { threads } from "./threads.js";
 import { comments } from "./comments.js";
@@ -10,6 +10,23 @@ const { version } = JSON.parse(readFileSync(file));
 
 const app = express();
 const port = process.env.PORT ?? 3000;
+
+app.use(express.json());
+
+app.use((req, res, next) => {
+  const start = Date.now();
+  res.on("finish", () => {
+    console.log(
+      JSON.stringify({
+        method: req.method,
+        path: req.originalUrl.split("?")[0],
+        status: res.statusCode,
+        ms: Date.now() - start,
+      }),
+    );
+  });
+  next();
+});
 
 app.use(express.json());
 
@@ -33,6 +50,15 @@ app.use((err, req, res, next) => {
 await initDb();
 console.log("Database ready");
 
-app.listen(port, () => {
+const server = app.listen(port, () => {
   console.log(`API listening on port ${port}`);
+});
+
+// ECS sends SIGTERM before it stops a container
+process.on("SIGTERM", () => {
+  console.log("SIGTERM received, shutting down");
+  server.close(async () => {
+    await pool.end();
+    process.exit(0);
+  });
 });
