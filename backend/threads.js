@@ -1,0 +1,92 @@
+import { Router } from "express";
+import { pool, transaction } from "./db.js";
+import { getOrCreateUser } from "./users.js";
+
+export const threads = Router();
+
+function clean(value, max) {
+  const text = typeof value === "string" ? value.trim() : "";
+  return text.length > 0 && text.length <= max ? text : null;
+}
+
+// List threads in a place, newest first
+threads.get("/places/:slug/threads", async (req, res) => {
+  const { rows } = await pool.query(
+    `SELECT t.id, v.title, v.version, t.created_at,
+              u.public_id AS author
+       FROM threads t
+       JOIN places p ON p.id = t.place_id
+       JOIN users u ON u.id = t.user_id
+       JOIN LATERAL (
+         SELECT title, version FROM thread_versions
+         WHERE thread_id = t.id
+         ORDER BY version DESC LIMIT 1
+       ) v ON true
+       WHERE p.slug = $1
+       ORDER BY t.id DESC LIMIT 50`,
+    [req.params.slug],
+  );
+  res.json(rows);
+});
+
+// Create a thread
+threads.post("/places/:slug/threads", async (req, res) => {
+  const title = clean(req.body?.title, 120);
+  const body = clean(req.body?.body, 5000);
+  if (!title || !body) {
+    return res.status(400).json({ error: "invalid title or body" });
+  }
+  const place = await pool.query("SELECT id FROM places WHERE slug = $1", [
+    req.params.slug,
+  ]);
+  if (place.rows.length === 0) {
+    return res.status(404).json({ error: "place not found" });
+  }
+  const result = await transaction(async (db) => {
+    const user = await getOrCreateUser(req, db);
+    if (!user) return null;
+    const { rows } = await db.query(
+      `INSERT INTO threads (place_id, user_id)
+         VALUES ($1, $2) RETURNING id`,
+      [place.rows[0].id, user.id],
+    );
+    await db.query(
+      `INSERT INTO thread_versions
+           (thread_id, version, title, body)
+         VALUES ($1, 1, $2, $3)`,
+      [rows[0].id, title, body],
+    );
+    return {
+      id: rows[0].id,
+      author: user.public_id,
+      code: user.code,
+    };
+  });
+  if (!result) {
+    return res.status(401).json({ error: "wrong code" });
+  }
+  res.set("Cache-Control", "no-store");
+  res.status(201).json(result);
+});
+
+// Get one thread, latest version
+threads.get("/threads/:id", async (req, res) => {
+  if (!/^\d{1,9}$/.test(req.params.id)) {
+    return res.status(400).json({ error: "invalid id" });
+  }
+  const { rows } = await pool.query(
+    `SELECT t.id, v.title, v.body, v.version, t.created_at,
+              p.slug AS place, u.public_id AS author
+       FROM threads t
+       JOIN places p ON p.id = t.place_id
+       JOIN users u ON u.id = t.user_id
+       JOIN thread_versions v ON v.thread_id = t.id
+       WHERE t.id = $1
+       ORDER BY v.version DESC LIMIT 1`,
+    [req.params.id],
+  );
+  if (rows.length === 0) {
+    return res.status(404).json({ error: "thread not found" });
+  }
+  res.json(rows[0]);
+});
