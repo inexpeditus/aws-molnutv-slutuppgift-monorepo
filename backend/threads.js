@@ -1,6 +1,7 @@
 import { Router } from "express";
 import { pool, transaction } from "./db.js";
 import { findUser, getOrCreateUser } from "./users.js";
+import { slugify } from "./places.js";
 
 export const threads = Router();
 
@@ -29,32 +30,36 @@ threads.get("/places/:slug/threads", async (req, res) => {
   res.json(rows);
 });
 
-// Create a thread
 threads.post("/places/:slug/threads", async (req, res) => {
+  const { slug } = req.params;
   const title = clean(req.body?.title, 120);
   const body = clean(req.body?.body, 5000);
+  const name = clean(req.body?.place, 50) ?? slug;
   if (!title || !body) {
     return res.status(400).json({ error: "invalid title or body" });
   }
-  const place = await pool.query("SELECT id FROM places WHERE slug = $1", [
-    req.params.slug,
-  ]);
-  if (place.rows.length === 0) {
-    return res.status(404).json({ error: "place not found" });
+  if (slug.length < 2 || slug.length > 50 || slugify(name) !== slug) {
+    return res.status(400).json({ error: "invalid place" });
   }
   const result = await transaction(async (db) => {
     const user = await getOrCreateUser(req, db);
     if (!user) return null;
+    await db.query(
+      `INSERT INTO places (slug, name) VALUES ($1, $2)
+         ON CONFLICT (slug) DO NOTHING`,
+      [slug, name]
+    );
     const { rows } = await db.query(
       `INSERT INTO threads (place_id, user_id)
-         VALUES ($1, $2) RETURNING id`,
-      [place.rows[0].id, user.id],
+         SELECT id, $2 FROM places WHERE slug = $1
+         RETURNING id`,
+      [slug, user.id]
     );
     await db.query(
       `INSERT INTO thread_versions
            (thread_id, version, title, body)
          VALUES ($1, 1, $2, $3)`,
-      [rows[0].id, title, body],
+      [rows[0].id, title, body]
     );
     return {
       id: rows[0].id,

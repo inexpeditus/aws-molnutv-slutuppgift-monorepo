@@ -78,6 +78,15 @@ comments.delete("/comments/:id", async (req, res) => {
   res.status(204).end();
 });
 
+  comments.get("/me", async (req, res) => {
+    res.set("Cache-Control", "no-store");
+    const user = await findUser(req, pool);
+    if (!user) {
+      return res.status(401).json({ error: "wrong code" });
+    }
+    res.json({ publicId: user.public_id });
+  });
+  
 // A user's threads and comments
 comments.get("/users/:publicId", async (req, res) => {
   const user = await pool.query(
