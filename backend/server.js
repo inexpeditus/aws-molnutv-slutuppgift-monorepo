@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { initDb } from "./db.js";
 import { places } from "./places.js";
 import { threads } from "./threads.js";
+import { comments } from "./comments.js";
 
 const file = new URL("./package.json", import.meta.url);
 const { version } = JSON.parse(readFileSync(file));
@@ -18,6 +19,7 @@ app.get("/health", (req, res) => {
 
 app.use("/places", places);
 app.use(threads);
+app.use(comments);
 
 // Error handler: log details, never send them to the client
 app.use((err, req, res, next) => {
