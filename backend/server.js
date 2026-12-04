@@ -52,6 +52,13 @@ app.use((req, res, next) => {
 
 app.use(express.json());
 
+app.use((req, res, next) => {
+  if (req.body && JSON.stringify(req.body).includes("\\u0000")) {
+    return res.status(400).json({ error: "invalid characters" });
+  }
+  next();
+});
+
 app.get("/health", (req, res) => {
   res.json({ status: "ok", version });
 });
