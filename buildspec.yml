@@ -1,0 +1,41 @@
+version: 0.2
+
+env:
+  variables:
+    REPO: su-api
+    CLUSTER: su-cluster
+    SERVICE: su-api-service
+    FAMILY: su-api
+
+phases:
+  pre_build:
+    on-failure: ABORT
+    commands:
+      - ACCOUNT=$(echo $CODEBUILD_BUILD_ARN | cut -d: -f5)
+      - REGISTRY=$ACCOUNT.dkr.ecr.$AWS_REGION.amazonaws.com
+      - TAG=$(echo $CODEBUILD_RESOLVED_SOURCE_VERSION | cut -c1-7)
+      - IMAGE=$REGISTRY/$REPO:$TAG
+      - aws ecr get-login-password | docker login --username AWS --password-stdin $REGISTRY
+
+  build:
+    on-failure: ABORT
+    commands:
+      - docker build -t $IMAGE backend
+      # Stop here if any file has a syntax error
+      - docker run --rm --entrypoint sh $IMAGE -c 'for f in *.js; do node --check $f || exit 1; done'
+
+  post_build:
+    on-failure: ABORT
+    commands:
+      - docker push $IMAGE
+      # New task definition revision with the new image, everything else unchanged
+      - aws ecs describe-task-definition --task-definition $FAMILY --query taskDefinition > current.json
+      - >
+        jq --arg img "$IMAGE"
+        '.containerDefinitions[0].image = $img
+        | {family, executionRoleArn, networkMode, containerDefinitions,
+        requiresCompatibilities, cpu, memory, runtimePlatform}'
+        current.json > new.json
+      - NEW=$(aws ecs register-task-definition --cli-input-json file://new.json --query taskDefinition.taskDefinitionArn --output text)
+      - aws ecs update-service --cluster $CLUSTER --service $SERVICE --task-definition $NEW --query service.taskDefinition
+      - echo "Deployed $IMAGE as $NEW"
