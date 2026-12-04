@@ -11,7 +11,13 @@ const { version } = JSON.parse(readFileSync(file));
 const app = express();
 const port = process.env.PORT ?? 3000;
 
-app.use(express.json());
+// Pages allowed to call the API, separated by commas
+const allowedOrigins = (process.env.ALLOWED_ORIGINS ?? "")
+  .split(",")
+  .map((origin) => origin.trim())
+  .filter(Boolean);
+
+app.disable("x-powered-by");
 
 app.use((req, res, next) => {
   const start = Date.now();
@@ -28,6 +34,22 @@ app.use((req, res, next) => {
   next();
 });
 
+// CORS: tells the browser which pages may read the responses
+app.use((req, res, next) => {
+  res.vary("Origin");
+  const origin = req.get("origin");
+  if (origin && allowedOrigins.includes(origin)) {
+    res.set({
+      "Access-Control-Allow-Origin": origin,
+      "Access-Control-Allow-Methods": "GET, POST, PUT, DELETE",
+      "Access-Control-Allow-Headers": "Content-Type, Authorization",
+      "Access-Control-Max-Age": "600",
+    });
+  }
+  if (req.method === "OPTIONS") return res.status(204).end();
+  next();
+});
+
 app.use(express.json());
 
 app.get("/health", (req, res) => {
@@ -40,8 +62,8 @@ app.use(comments);
 
 // Error handler: log details, never send them to the client
 app.use((err, req, res, next) => {
-  if (err.type === "entity.parse.failed") {
-    return res.status(400).json({ error: "invalid JSON" });
+  if (err.status >= 400 && err.status < 500) {
+    return res.status(err.status).json({ error: "invalid request" });
   }
   console.error(err);
   res.status(500).json({ error: "internal server error" });
