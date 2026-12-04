@@ -11,7 +11,7 @@ phases:
   pre_build:
     on-failure: ABORT
     commands:
-      - ACCOUNT=$(echo $CODEBUILD_BUILD_ARN | cut -d: -f5)
+      - 'ACCOUNT=$(echo $CODEBUILD_BUILD_ARN | cut -d: -f5)'
       - REGISTRY=$ACCOUNT.dkr.ecr.$AWS_REGION.amazonaws.com
       - TAG=$(echo $CODEBUILD_RESOLVED_SOURCE_VERSION | cut -c1-7)
       - IMAGE=$REGISTRY/$REPO:$TAG
