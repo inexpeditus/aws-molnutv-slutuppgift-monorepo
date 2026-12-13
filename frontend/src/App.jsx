@@ -53,11 +53,13 @@ export default function App() {
 
   return (
     <BrowserRouter>
-      <main>
+      <header>
         <h1>
-          <Link to="/">Lokalt</Link>
+          <Link to="/">Places</Link>
         </h1>
         <CodeBox user={user} login={login} logout={logout} />
+      </header>
+      <main>
         <Routes>
           <Route path="/" element={<Home />} />
           <Route
